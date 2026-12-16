@@ -17,7 +17,6 @@ import {
     effectiveChannel,
 } from "../types/channel-router";
 import {UrlConstants} from "./url.constants";
-import {ChatService} from "./chat.service";
 import {ChannelCapabilityService} from "./channel-capability.service";
 import {createServiceSpy} from "src/app/shared/testing/create-service-spy";
 
@@ -25,7 +24,6 @@ describe("VoiceAssistantService", () => {
     let service: VoiceAssistantService;
     let apiService: jasmine.SpyObj<ApiService>;
     let rosService: jasmine.SpyObj<RosService>;
-    let chatService: jasmine.SpyObj<ChatService>;
     const eva = {
         personalityId: "8f73b580-927e-41c2-98ac-e5df070e7288",
         name: "Eva",
@@ -100,9 +98,6 @@ describe("VoiceAssistantService", () => {
             new BehaviorSubject({voiceAssistantPersonalities: []}),
         );
 
-        const chatServiceSpy: jasmine.SpyObj<ChatService> =
-            jasmine.createSpyObj("ChatService", ["createChat"]);
-
         TestBed.configureTestingModule({
             providers: [
                 VoiceAssistantService,
@@ -114,16 +109,12 @@ describe("VoiceAssistantService", () => {
                     provide: ApiService,
                     useValue: apiServiceSpy,
                 },
-                {provide: ChatService, useValue: chatServiceSpy},
             ],
             imports: [HttpClientTestingModule],
         });
         service = TestBed.inject(VoiceAssistantService);
         apiService = TestBed.inject(ApiService) as jasmine.SpyObj<ApiService>;
         rosService = TestBed.inject(RosService) as jasmine.SpyObj<RosService>;
-        chatService = TestBed.inject(
-            ChatService,
-        ) as jasmine.SpyObj<ChatService>;
         apiService.get = jasmine.createSpy();
     });
 
@@ -141,7 +132,7 @@ describe("VoiceAssistantService", () => {
 
     it("should return a created personality from db", () => {
         apiService.post.and.returnValue(observableOfKlaus);
-        service.createPersonality(klaus);
+        service.createPersonality(klaus).subscribe();
         const index = service.personalities.findIndex(
             (i) => i.personalityId === klaus.personalityId,
         );
@@ -156,7 +147,13 @@ describe("VoiceAssistantService", () => {
         expect(service.personalities[index].personalityId).toBe(
             klaus.personalityId,
         );
-        expect(chatService.createChat).toHaveBeenCalled();
+    });
+
+    it("adds nothing to the list before the create is confirmed", () => {
+        apiService.post.and.returnValue(new Subject());
+        const before = service.personalities.length;
+        service.createPersonality(klaus).subscribe();
+        expect(service.personalities.length).toBe(before);
     });
 
     it("should return an updated personality from db", () => {
@@ -476,7 +473,7 @@ describe("VoiceAssistantService", () => {
     it("sends the personality columns on create and the same columns on update", () => {
         apiService.post.and.returnValue(observableOfKlaus);
         apiService.put.and.returnValue(observableOfKlaus);
-        service.createPersonality(klaus);
+        service.createPersonality(klaus).subscribe();
         const created = apiService.post.calls.mostRecent().args[1] as Record<
             string,
             unknown

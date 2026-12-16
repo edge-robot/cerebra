@@ -10,7 +10,9 @@ import {
 } from "@angular/core";
 import {takeUntilDestroyed} from "@angular/core/rxjs-interop";
 import {SidebarElement} from "../shared/interfaces/sidebar-element.interface";
-import {Observable} from "rxjs";
+import {Observable, defer, finalize, of, switchMap} from "rxjs";
+import {ChatService} from "../shared/services/chat.service";
+import {describeRequestError} from "../shared/util/request-error";
 import {VoiceAssistantService} from "../shared/services/voice-assistant.service";
 import {
     AbstractControl,
@@ -19,6 +21,7 @@ import {
     Validators,
     ReactiveFormsModule,
     FormsModule,
+    ValidationErrors,
 } from "@angular/forms";
 import {NgbModal, NgbModalRef} from "@ng-bootstrap/ng-bootstrap";
 import {VoiceAssistant} from "../shared/types/voice-assistant";
@@ -98,8 +101,16 @@ export class VoiceAssistantComponent implements OnInit {
     private readonly changeDetector = inject(ChangeDetectorRef);
     private readonly router = inject(Router);
 
+    private readonly chatService = inject(ChatService);
+
     personalityForm!: FormGroup;
     uuid: string | undefined;
+    /** True from sending a new personality until its answer (ADR D13). */
+    saving = false;
+    saveError: string | null = null;
+    createNotices: string[] = [];
+    /** Set while an earlier create may or may not have been stored. */
+    private unconfirmed: {knownIds: Set<string>} | null = null;
     thresholdString: string | undefined;
     voiceInputs: VoiceBackendOption[] = [];
     voiceOutputs: VoiceBackendOption[] = [];
@@ -201,6 +212,7 @@ export class VoiceAssistantComponent implements OnInit {
                     Validators.required,
                     Validators.minLength(2),
                     Validators.maxLength(255),
+                    this.newNameValidator,
                 ],
             }),
             gender: new FormControl(DEFAULT_VOICE_GENDER, {
@@ -287,19 +299,63 @@ export class VoiceAssistantComponent implements OnInit {
         this.ngbModalRef?.close("deleted");
     };
 
+    /** Edit closes at once; add stays open until the robot has confirmed. */
     savePersonality = () => {
-        if (this.personalityForm.valid) {
-            if (this.uuid) {
-                this.editPersonality(this.uuid);
-            } else {
-                this.addPersonality();
-            }
+        if (this.saving) {
+            return;
         }
-        this.ngbModalRef?.close("saved");
+        if (!this.personalityForm.valid) {
+            this.personalityForm.markAllAsTouched();
+            return;
+        }
+        if (this.uuid) {
+            this.editPersonality(this.uuid);
+            this.ngbModalRef?.close("saved");
+        } else {
+            this.addPersonality();
+        }
     };
 
     closeModal = () => {
         this.ngbModalRef?.close("cancelled");
+    };
+
+    /** Message shown under the name field, or null. */
+    get nameError(): string | null {
+        const control = this.personalityForm?.controls["name-input"];
+        if (!control?.errors || !(control.dirty || control.touched)) {
+            return null;
+        }
+        if (control.errors["required"]) {
+            return "Enter a name.";
+        }
+        if (control.errors["nameTaken"]) {
+            return "A personality with this name already exists.";
+        }
+        return control.errors["minlength"]
+            ? "The name needs at least 2 characters."
+            : "The name is too long.";
+    }
+
+    /**
+     * Only for a new personality: the server has no unique rule, and editing an
+     * existing one must behave as before.
+     */
+    private readonly newNameValidator = (
+        control: AbstractControl,
+    ): ValidationErrors | null => {
+        if (this.uuid != null) {
+            return null;
+        }
+        const raw = String(control.value ?? "");
+        const name = raw.trim().toLowerCase();
+        if (!name) {
+            return raw ? {required: true} : null;
+        }
+        const taken = this.voiceAssistantService.personalities?.some(
+            (p) => p.name?.trim().toLowerCase() === name,
+        );
+        return taken ? {nameTaken: true} : null;
     };
 
     adjustThreshold(step: string) {
@@ -327,6 +383,8 @@ export class VoiceAssistantComponent implements OnInit {
     }
 
     openAddModal = () => {
+        this.saveError = null;
+        this.createNotices = [];
         this.uuid = undefined;
         this.storedImages = false;
         this.storedProviderRef = null;
@@ -360,6 +418,7 @@ export class VoiceAssistantComponent implements OnInit {
     };
 
     openEditModal = (uuid: string) => {
+        this.saveError = null;
         this.uuid = uuid;
         if (this.uuid && this.voiceAssistantService.personalities.length > 0) {
             const updatePersonality = this.voiceAssistantService.getPersonality(
@@ -395,26 +454,109 @@ export class VoiceAssistantComponent implements OnInit {
     };
 
     addPersonality() {
-        if (this.personalityForm.valid) {
-            const choice = providerRefFromSelection(
-                String(this.personalityForm.controls["assistantModel"].value),
-            );
-            const channel = this.defaultChannel();
-            this.voiceAssistantService.createPersonality(
-                new VoiceAssistant(
-                    "",
-                    this.personalityForm.controls["name-input"].value,
-                    this.personalityForm.controls["gender"].value,
-                    this.personalityForm.controls["pausethreshold"].value,
-                    "",
-                    choice.assistantModelId,
-                    this.personalityForm.controls["messageHistory"].value,
-                    choice.providerRef,
-                    channel,
-                    this.dialogFromForm(),
+        if (this.saving || !this.personalityForm.valid) {
+            return;
+        }
+        const choice = providerRefFromSelection(
+            String(this.personalityForm.controls["assistantModel"].value),
+        );
+        const dto = new VoiceAssistant(
+            "",
+            this.personalityForm.controls["name-input"].value,
+            this.personalityForm.controls["gender"].value,
+            this.personalityForm.controls["pausethreshold"].value,
+            "",
+            choice.assistantModelId,
+            this.personalityForm.controls["messageHistory"].value,
+            choice.providerRef,
+            this.defaultChannel(),
+            this.dialogFromForm(),
+        );
+        const knownIds =
+            this.unconfirmed?.knownIds ??
+            new Set(
+                this.voiceAssistantService.personalities.map(
+                    (p) => p.personalityId,
                 ),
             );
+        this.saving = true;
+        this.saveError = null;
+        let listChecked = true;
+        const create$ = this.voiceAssistantService.createPersonality(dto);
+        // After an unclear outcome the list is read first: the earlier request
+        // may have been stored, and sending again would add it twice.
+        const request$ = !this.unconfirmed
+            ? create$
+            : defer(() => {
+                  listChecked = false;
+                  return this.voiceAssistantService.reloadPersonalities();
+              }).pipe(
+                  switchMap((list) => {
+                      listChecked = true;
+                      const stored = list.find(
+                          (p) =>
+                              p.name === dto.name &&
+                              !knownIds.has(p.personalityId),
+                      );
+                      return stored ? of(stored) : create$;
+                  }),
+              );
+        request$
+            .pipe(
+                finalize(() => {
+                    this.saving = false;
+                    this.changeDetector.markForCheck();
+                }),
+            )
+            .subscribe({
+                next: (created) => {
+                    this.unconfirmed = null;
+                    this.ngbModalRef?.close("saved");
+                    this.afterCreate(created);
+                },
+                error: (error) => {
+                    const failure = describeRequestError(error);
+                    if (!listChecked) {
+                        this.saveError = `Adding the personality failed: the list could not be checked (${failure.reason}). Nothing was sent again.`;
+                        return;
+                    }
+                    this.unconfirmed = failure.outcomeUnknown
+                        ? {knownIds}
+                        : null;
+                    this.saveError = `Adding the personality failed: ${failure.reason}.`;
+                    if (failure.outcomeUnknown) {
+                        this.saveError +=
+                            " It may still have been saved; the list is checked before it is sent again.";
+                    }
+                },
+            });
+    }
+
+    /** Problems after a confirmed create are reported apart from the save. */
+    private afterCreate(created: VoiceAssistant): void {
+        const id = created.personalityId;
+        if (created.profileProvisioned === false) {
+            this.createNotices.push(
+                `${created.name} was added, but its profile was not set up. It cannot chat yet.`,
+            );
         }
+        if (this.chatService.chats.some((c) => c.personalityId === id)) {
+            return;
+        }
+        this.chatService
+            .createChat({topic: "Initial conversation", personalityId: id})
+            .subscribe({
+                error: (error) => {
+                    this.createNotices.push(
+                        `${
+                            created.name
+                        } was added, but its first chat could not be created: ${
+                            describeRequestError(error).reason
+                        }.`,
+                    );
+                    this.changeDetector.markForCheck();
+                },
+            });
     }
 
     editPersonality = (uuid: string) => {

@@ -12,7 +12,8 @@ import {NgbModal} from "@ng-bootstrap/ng-bootstrap";
 import {HttpClientTestingModule} from "@angular/common/http/testing";
 import {VoiceAssistant} from "../shared/types/voice-assistant";
 import {createServiceSpy} from "../shared/testing/create-service-spy";
-import {BehaviorSubject, Subject} from "rxjs";
+import {BehaviorSubject, EMPTY, Subject} from "rxjs";
+import {ChatService} from "../shared/services/chat.service";
 import {
     TokenService,
     normalizeTokenStatus,
@@ -95,8 +96,14 @@ describe("VoiceAssistantComponent", () => {
             keyStoreDegraded: false,
             liveUnavailable: false,
         });
+        // EMPTY: the create completes at once, so no test is left pending.
+        voiceAssistantServiceSpy.createPersonality.and.returnValue(EMPTY);
         await TestBed.configureTestingModule({
             providers: [
+                {
+                    provide: ChatService,
+                    useValue: {chats: []},
+                },
                 {
                     provide: VisibleStateService,
                     useValue: {
@@ -2219,6 +2226,7 @@ describe("VoiceAssistantComponent (zoneless)", () => {
             ],
             providers: [
                 provideZonelessChangeDetection(),
+                {provide: ChatService, useValue: {chats: []}},
                 {
                     provide: VoiceAssistantService,
                     useValue: voiceAssistantServiceSpy,

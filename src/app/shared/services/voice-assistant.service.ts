@@ -14,6 +14,7 @@ import {
     catchError,
     map,
     throwError,
+    timeout,
 } from "rxjs";
 import {UrlConstants} from "./url.constants";
 import {SidebarService} from "../interfaces/sidebar-service.interface";
@@ -35,7 +36,9 @@ import {
     flattenProviderCatalogue,
     providerIdOf,
 } from "../types/provider-registry";
-import {ChatService} from "./chat.service";
+
+/** After this the dialog reports that it got no answer. */
+export const CREATE_PERSONALITY_TIMEOUT_MS = 30_000;
 
 @Injectable({
     providedIn: "root",
@@ -92,7 +95,6 @@ export class VoiceAssistantService implements SidebarService {
     constructor(
         private apiService: ApiService,
         private rosService: RosService,
-        private chatService: ChatService,
         private channelCapability: ChannelCapabilityService,
     ) {
         this.getAllPersonalities();
@@ -159,7 +161,15 @@ export class VoiceAssistantService implements SidebarService {
     }
 
     private addPersonality(personality: VoiceAssistant) {
-        this.personalities.push(personality);
+        // A list read may already have delivered this row; never list it twice.
+        const index = this.personalities.findIndex(
+            (p) => p.personalityId === personality.personalityId,
+        );
+        if (index >= 0) {
+            this.personalities[index] = personality;
+        } else {
+            this.personalities.push(personality);
+        }
         this.personalitiesSubject.next(this.personalities.slice());
     }
 
@@ -178,21 +188,14 @@ export class VoiceAssistantService implements SidebarService {
     }
 
     getAllPersonalities() {
-        this.apiService
-            .get(UrlConstants.PERSONALITY)
+        this.fetchPersonalities()
             .pipe(
                 catchError((err) => {
                     console.log(err);
                     return throwError(() => err);
                 }),
             )
-            .subscribe((response) => {
-                const rows = response["voiceAssistantPersonalities"] as
-                    | VoiceAssistant[]
-                    | undefined;
-                this.noteInstallerFlag(rows?.[0]);
-                this.setPersonalities(rows ?? []);
-            });
+            .subscribe();
     }
 
     /** The list and the channel document carry the same installation fact. */
@@ -267,31 +270,55 @@ export class VoiceAssistantService implements SidebarService {
         });
     }
 
-    createPersonality(personality: VoiceAssistant) {
-        this.apiService
+    /**
+     * Input: the personality to add. Output: cold observable of the stored
+     * personality; the list changes only on a confirmed answer. The caller
+     * subscribes, shows errors and opens the initial chat (ADR D13).
+     */
+    createPersonality(dto: VoiceAssistant): Observable<VoiceAssistant> {
+        return this.apiService
             .post(
                 UrlConstants.PERSONALITY,
                 personalityWriteBody(
-                    personality,
+                    dto,
                     this.channelCapability.smartChatsEnabled,
                 ),
             )
             .pipe(
-                catchError((err) => {
-                    console.log(err);
-                    return throwError(() => err);
+                timeout({first: CREATE_PERSONALITY_TIMEOUT_MS}),
+                map((response) => {
+                    if (!response?.personalityId) {
+                        throw new Error(
+                            "create answered without a personality",
+                        );
+                    }
+                    this.noteInstallerFlag(response);
+                    const created = parseDtoToVoiceAssistant(response);
+                    created.profileProvisioned = response.profileProvisioned;
+                    this.addPersonality(created);
+                    return created;
                 }),
-            )
-            .subscribe((response) => {
-                this.noteInstallerFlag(response);
-                this.addPersonality(
-                    parseDtoToVoiceAssistant(response as VoiceAssistant),
-                );
-                this.chatService.createChat({
-                    topic: "Initial conversation",
-                    personalityId: response.personalityId,
-                });
-            });
+            );
+    }
+
+    /** Reads the list again. Output: the personalities the robot holds now. */
+    reloadPersonalities(): Observable<VoiceAssistant[]> {
+        return this.fetchPersonalities().pipe(
+            timeout({first: CREATE_PERSONALITY_TIMEOUT_MS}),
+        );
+    }
+
+    private fetchPersonalities(): Observable<VoiceAssistant[]> {
+        return this.apiService.get(UrlConstants.PERSONALITY).pipe(
+            map((response) => {
+                const rows = response["voiceAssistantPersonalities"] as
+                    | VoiceAssistant[]
+                    | undefined;
+                this.noteInstallerFlag(rows?.[0]);
+                this.setPersonalities(rows ?? []);
+                return this.personalities;
+            }),
+        );
     }
 
     updatePersonalityById(personality: VoiceAssistant) {

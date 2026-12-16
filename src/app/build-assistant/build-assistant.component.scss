@@ -1,0 +1,19 @@
+@import "src/styles";
+
+.build-card {
+    border: 1px solid $grey-color;
+    border-radius: 10px;
+    padding: 1rem;
+    margin-bottom: 1rem;
+
+    img {
+        display: block;
+        max-height: 40vh;
+        margin-bottom: 1rem;
+    }
+}
+
+// The finished step stays readable but steps back behind the next one.
+.build-card--last {
+    opacity: 0.75;
+}
