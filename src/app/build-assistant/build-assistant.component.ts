@@ -75,6 +75,7 @@ export class BuildAssistantComponent implements OnInit {
     /** True while a start or confirmation is on its way. */
     busy = false;
     chatReady = false;
+    /** Keys of pictures that failed, by image id and book version. */
     readonly failedImages = new Set<string>();
 
     /** false cancels a running read, so an old answer cannot undo a write. */
@@ -138,9 +139,11 @@ export class BuildAssistantComponent implements OnInit {
     get progressKnown(): boolean {
         // An error naming no component may be the record itself, so "not
         // started" is not believed while there is one.
+        const started = this.state?.started;
         return (
+            started !== null &&
             !this.hasError("progress") &&
-            (this.state?.started === true || !this.hasError("general"))
+            (started === true || !this.hasError("general"))
         );
     }
 
@@ -148,7 +151,7 @@ export class BuildAssistantComponent implements OnInit {
         const state = this.state;
         return (
             state != null &&
-            state.started &&
+            state.started === true &&
             state.next == null &&
             state.errors.every((e) => e.component === "bob")
         );
@@ -165,7 +168,40 @@ export class BuildAssistantComponent implements OnInit {
     }
 
     imageUrl(card: BuildCard): string | null {
-        return card.imageId ? this.buildAssistant.imageUrl(card.imageId) : null;
+        return card.imageId
+            ? this.buildAssistant.imageUrl(
+                  card.imageId,
+                  this.state?.sourceCommit ?? null,
+              )
+            : null;
+    }
+
+    /** Failures are kept per book version: a new version may load again. */
+    imageKey(card: BuildCard): string {
+        return `${card.imageId}@${this.state?.sourceCommit?.slice(0, 8) ?? ""}`;
+    }
+
+    imageFailed(card: BuildCard): boolean {
+        return this.failedImages.has(this.imageKey(card));
+    }
+
+    markImageFailed(card: BuildCard): void {
+        this.failedImages.add(this.imageKey(card));
+    }
+
+    /** Started, but Bob is missing: /start is idempotent and retries it. */
+    get canRetryBob(): boolean {
+        return (
+            this.state?.started === true &&
+            this.state.bobId == null &&
+            this.canWrite
+        );
+    }
+
+    retryBob(): void {
+        if (this.canRetryBob) {
+            this.write("Bob could not be set up", this.buildAssistant.start());
+        }
     }
 
     start(): void {

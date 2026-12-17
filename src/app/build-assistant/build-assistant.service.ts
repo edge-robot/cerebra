@@ -31,7 +31,8 @@ export interface BuildError {
 
 export interface BuildState {
     project: string;
-    started: boolean;
+    /** null = the saved progress could not be read (task-7 `started:null`). */
+    started: boolean | null;
     last: BuildCard | null;
     next: BuildCard | null;
     sourceCommit: string | null;
@@ -68,11 +69,20 @@ export class BuildAssistantService {
         );
     }
 
-    /** Input: a catalogue image id. Output: its local URL. */
-    imageUrl(imageId: string): string {
+    /**
+     * Input: a catalogue image id and the source commit the card was quoted
+     * from. Output: its local URL; `?v=` (first eight characters, ADR D12)
+     * makes the robot refuse a picture of a newer book than the excerpt.
+     */
+    imageUrl(imageId: string, sourceCommit: string | null = null): string {
+        const version = sourceCommit
+            ? `?v=${encodeURIComponent(sourceCommit.slice(0, 8))}`
+            : "";
         return `${
             this.apiService.baseUrl
-        }${BUILD_ASSISTANT_URL}/images/${encodeURIComponent(imageId)}`;
+        }${BUILD_ASSISTANT_URL}/images/${encodeURIComponent(
+            imageId,
+        )}${version}`;
     }
 
     private parsed(request: Observable<unknown>): Observable<BuildState> {
@@ -86,7 +96,11 @@ export class BuildAssistantService {
 /** Input: an answer body. Output: the state; throws if it is not one. */
 export function parseBuildState(raw: unknown): BuildState {
     const body = raw as Record<string, unknown> | null;
-    if (!body || typeof body["started"] !== "boolean") {
+    // null is a real answer: the robot could not read the progress record.
+    if (
+        !body ||
+        (typeof body["started"] !== "boolean" && body["started"] !== null)
+    ) {
         throw new Error("not a build state");
     }
     const errors = Array.isArray(body["errors"])
@@ -107,7 +121,7 @@ export function parseBuildState(raw: unknown): BuildState {
     };
     return {
         project: textOr(body["project"], "EDU/head"),
-        started: body["started"],
+        started: body["started"] as boolean | null,
         last: card("last"),
         next: card("next"),
         sourceCommit: textOr(body["sourceCommit"], "") || null,
@@ -157,11 +171,14 @@ function parseError(raw: unknown): BuildError {
     )
         ? (error["component"] as BuildErrorComponent)
         : "general";
+    const code = textOr(error["code"], "");
     return {
         component,
         message:
             textOr(error["message"], "") ||
-            textOr(error["code"], "") ||
+            (component === "progress" && code === "readFailed"
+                ? "The saved progress could not be read."
+                : code) ||
             "Unnamed error",
     };
 }

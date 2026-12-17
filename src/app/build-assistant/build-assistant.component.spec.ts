@@ -183,7 +183,7 @@ describe("Build Assistant", () => {
         expect(text("SEC_Build_Next")).toContain("page 12");
         expect(
             dom("SEC_Build_Next")!.querySelector("img")!.getAttribute("src"),
-        ).toBe("/api/build-assistant/images/img-2");
+        ).toBe("/api/build-assistant/images/img-2?v=cb0190d");
         expect(count("POST", CHAT_URL)).toBe(0);
     }));
 
@@ -323,7 +323,10 @@ describe("Build Assistant", () => {
 
     it("says so when a step has no picture or it cannot be loaded", fakeAsync(() => {
         show(state({last: card(1, null)}));
-        expect(text("SEC_Build_Last")).toContain("no picture");
+        expect(text("SEC_Build_Last")).toContain(
+            "No separate picture is available",
+        );
+        expect(text("SEC_Build_Last")).not.toContain("book has no");
 
         dom("SEC_Build_Next")!
             .querySelector("img")!
@@ -331,6 +334,68 @@ describe("Build Assistant", () => {
         render();
 
         expect(text("SEC_Build_Next")).toContain("could not be loaded");
+    }));
+
+    it("retries Bob's provisioning through /start and then opens one chat", fakeAsync(() => {
+        const noBob = (code: string) =>
+            state({
+                bobId: null,
+                errors: [{component: "bob", code}],
+            });
+        show(noBob("model_missing"));
+        expect(dom("BTN_Build_Start")).toBeNull();
+        expect(whole()).not.toContain("bob chat");
+
+        // The retry fails again: the same progress stays, the button stays.
+        click("BTN_Build_Bob_Retry");
+        const first = one("POST", START_URL);
+        expect(first.request.body).toEqual({});
+        first.flush(noBob("provisioning_failed"));
+        render();
+        expect(text("SEC_Build_Last")).toContain("Do thing 1.");
+        expect(dom("BTN_Build_Bob_Retry")).not.toBeNull();
+        expect(whole()).not.toContain("bob chat");
+
+        // Then it works: Bob is back, same cards, no confirmation was sent.
+        click("BTN_Build_Bob_Retry");
+        one("POST", START_URL).flush(state());
+        answerLists();
+        answerChats();
+        render();
+
+        expect(text("SEC_Build_Last")).toContain("Do thing 1.");
+        expect(text("SEC_Build_Next")).toContain("Do thing 2.");
+        expect(whole()).toContain("bob chat");
+        expect(dom("BTN_Build_Bob_Retry")).toBeNull();
+        expect(count("POST", CHAT_URL)).toBe(0);
+        expect(count("POST", CONFIRM_URL)).toBe(0);
+        discardPeriodicTasks();
+    }));
+
+    it("asks for the picture of the cited book version only", fakeAsync(() => {
+        show(state({sourceCommit: "aaaaaaaa1111"}));
+        const next = () => dom("SEC_Build_Next")!.querySelector("img");
+        expect(next()!.getAttribute("src")).toContain(
+            "/build-assistant/images/img-2?v=aaaaaaaa",
+        );
+        expect(next()!.getAttribute("src")).not.toContain("aaaaaaaa1");
+
+        // 404 staleImage: the book moved on after this excerpt was quoted.
+        next()!.dispatchEvent(new Event("error"));
+        render();
+        expect(text("SEC_Build_Next")).toContain("could not be loaded");
+
+        // A fresh version reuses the same image id and must be tried again.
+        messages.next({chat_id: CHAT, is_user: false});
+        tick(CHAT_REFRESH_DELAY_MS);
+        one("GET", STATE_URL).flush(state({sourceCommit: "bbbbbbbb2222"}));
+        render();
+
+        expect(next()!.getAttribute("src")).toContain(
+            "/images/img-2?v=bbbbbbbb",
+        );
+        expect(text("SEC_Build_Next")).not.toContain("could not be loaded");
+        discardPeriodicTasks();
     }));
 
     it("keeps the cards when Bob is not available", fakeAsync(() => {
@@ -360,6 +425,31 @@ describe("Build Assistant", () => {
         expect(dom("LBL_Build_Finished")).toBeNull();
         expect(dom("SEC_Build_Next")).toBeNull();
         expect(whole()).toContain("bob chat");
+    }));
+
+    it("keeps Bob and the cards when the progress read fails (task-7 payload)", fakeAsync(() => {
+        // Exactly what task-7 sends on a database read failure: HTTP 200,
+        // started null and a coded progress error, with Bob and the book intact.
+        show(
+            state({
+                started: null,
+                last: null,
+                next: null,
+                errors: [{component: "progress", code: "readFailed"}],
+            }),
+        );
+
+        expect(whole()).toContain("Saved progress:");
+        expect(whole()).toContain("could not be read");
+        expect(whole()).toContain("bob chat");
+        expect(dom("LBL_Bob_Unavailable")).toBeNull();
+        expect(dom("LBL_Build_Not_Started")).toBeNull();
+        expect(dom("BTN_Build_Start")).toBeNull();
+        expect(dom("BTN_Build_Confirm")).toBeNull();
+        expect(dom("BTN_Build_Bob_Retry")).toBeNull();
+        expect(dom("LBL_Build_Finished")).toBeNull();
+        expect(dom("LBL_Build_Read_Error")).toBeNull();
+        discardPeriodicTasks();
     }));
 
     it("claims nothing about progress that cannot be read", fakeAsync(() => {
