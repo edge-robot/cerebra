@@ -10,6 +10,16 @@
                 [defaultRoute]="'/voice-assistant'"></app-voice-assistant-nav>
         </div>
     </div>
+    @if (createNotices.length) {
+    <div
+        class="alert alert-warning mt-2"
+        role="alert"
+        data-test="LBL_Create_Notices">
+        @for (notice of createNotices; track $index) {
+        <p class="mb-0">{{ notice }}</p>
+        }
+    </div>
+    }
     <div class="row">
         <div class="col">
             <router-outlet></router-outlet>
@@ -58,6 +68,21 @@
                 formControlName="name-input"
                 id="name-input" />
         </div>
+        @if (nameError) {
+        <p
+            class="advanced-reason"
+            role="alert"
+            data-test="LBL_Name_Error">
+            {{ nameError }}
+        </p>
+        } @if (saveError) {
+        <div
+            class="alert alert-danger"
+            role="alert"
+            data-test="LBL_Save_Error">
+            {{ saveError }}
+        </div>
+        }
         <div class="personality-advanced-wrapper">
             <details
                 id="advanced-details"
@@ -423,19 +448,20 @@
             }
             <button
                 type="button"
-                [disabled]="personalityForm.invalid"
+                [disabled]="personalityForm.invalid || saving"
                 class="btn btn-regular"
                 id="modal-save-button"
                 data-test="BTN_Save"
                 (keydown.enter)="savePersonality()"
                 (click)="savePersonality()">
-                Save
+                {{ saving ? "Saving…" : "Save" }}
             </button>
             <button
                 type="button"
                 class="btn btn-regular"
                 id="modal-cancel-button"
                 data-test="BTN_Cancel"
+                [disabled]="saving"
                 (click)="closeModal()">
                 Cancel
             </button>

@@ -1,0 +1,150 @@
+<div class="build-assistant row mt-4">
+    <section class="col-12 col-xl-5">
+        <h2>Build Assistant</h2>
+        <p class="build-project">Head · EDU</p>
+
+        @if (readError) {
+        <div
+            class="alert alert-danger"
+            role="alert"
+            data-test="LBL_Build_Read_Error">
+            <p class="mb-2">{{ readError }}</p>
+            @if (state) {
+            <p class="mb-2">What you see may be out of date.</p>
+            }
+            <button
+                type="button"
+                class="btn btn-regular"
+                data-test="BTN_Build_Retry"
+                (click)="refresh()">
+                Try again
+            </button>
+        </div>
+        } @if (writeError) {
+        <div
+            class="alert alert-danger"
+            role="alert"
+            data-test="LBL_Build_Write_Error">
+            {{ writeError }}
+        </div>
+        } @if (!state && !readError) {
+        <p data-test="LBL_Build_Loading">Loading your build…</p>
+        } @if (state) { @for (error of state.errors; track $index) {
+        <div
+            class="alert alert-warning"
+            role="alert"
+            data-test="LBL_Build_Part_Error">
+            @switch (error.component) { @case ("bob") { Bob: } @case ("book") {
+            Book: } @case ("progress") { Saved progress: } } {{ error.message }}
+        </div>
+        } @if (progressKnown && !state.started) {
+        <p data-test="LBL_Build_Not_Started">
+            You have not started a build yet.
+        </p>
+        <button
+            type="button"
+            class="btn btn-regular"
+            data-test="BTN_Build_Start"
+            [disabled]="!canWrite"
+            (click)="start()">
+            Start head build (EDU)
+        </button>
+        } @if (state.last) {
+        <article
+            class="build-card build-card--last"
+            data-test="SEC_Build_Last">
+            <h3>Last confirmed step</h3>
+            @if (state.last.date) {
+            <p>Confirmed on {{ state.last.date }}</p>
+            }
+            <ng-container
+                [ngTemplateOutlet]="card"
+                [ngTemplateOutletContext]="{$implicit: state.last}" />
+        </article>
+        } @if (state.next) {
+        <article
+            class="build-card"
+            data-test="SEC_Build_Next">
+            <h3>Next step</h3>
+            <ng-container
+                [ngTemplateOutlet]="card"
+                [ngTemplateOutletContext]="{$implicit: state.next}" />
+            @if (state.started) {
+            <button
+                type="button"
+                class="btn btn-regular"
+                data-test="BTN_Build_Confirm"
+                [disabled]="!canWrite"
+                (click)="confirm()">
+                {{ busy ? "Saving…" : "I have done this step" }}
+            </button>
+            }
+        </article>
+        } @if (finished) {
+        <p
+            class="alert alert-success"
+            data-test="LBL_Build_Finished">
+            The head build is finished. There is no further step.
+        </p>
+        } @if (state.sourceCommit) {
+        <p class="build-source">Book version {{ state.sourceCommit }}</p>
+        } }
+    </section>
+
+    <section class="col-12 col-xl-7">
+        @if (state && !bobAvailable) {
+        <p
+            class="alert alert-warning"
+            data-test="LBL_Bob_Unavailable">
+            Bob is not available, so there is no chat right now.
+        </p>
+        @if (canRetryBob) {
+        <button
+            type="button"
+            class="btn btn-regular mb-3"
+            data-test="BTN_Build_Bob_Retry"
+            (click)="retryBob()">
+            Set up Bob again
+        </button>
+        } } @if (chatError && bobAvailable) {
+        <div
+            class="alert alert-danger"
+            role="alert"
+            data-test="LBL_Build_Chat_Error">
+            <p class="mb-2">{{ chatError }}</p>
+            <button
+                type="button"
+                class="btn btn-regular"
+                data-test="BTN_Build_Chat_Retry"
+                (click)="retryChat()">
+                Open chat again
+            </button>
+        </div>
+        } @if (chatReady) {
+        <router-outlet />
+        }
+    </section>
+</div>
+
+<ng-template
+    #card
+    let-step>
+    <p>{{ step.excerpt }}</p>
+    <p data-test="LBL_Build_Source">
+        {{ step.book }} · {{ step.section }} · page {{ step.page }}
+    </p>
+    @if (!imageUrl(step)) {
+    <p data-test="LBL_Build_No_Image">
+        No separate picture is available for this step.
+    </p>
+    } @else if (imageFailed(step)) {
+    <p data-test="LBL_Build_Image_Error">The picture could not be loaded.</p>
+    } @else {
+    <img
+        class="img-fluid"
+        data-test="IMG_Build_Step"
+        [src]="imageUrl(step)"
+        [alt]="'Picture from ' + step.book + ', page ' + step.page"
+        (error)="markImageFailed(step)" />
+    }
+</ng-template>

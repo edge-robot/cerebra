@@ -35,6 +35,8 @@ export class VoiceAssistant implements SidebarElement {
     goSleepProgram: string | null;
     /** Set by the API when the selected catalogue row is retired. */
     needsNewModel = false;
+    /** Only a create answer carries it: false means saved without a profile. */
+    profileProvisioned?: boolean;
 
     constructor(
         personalityId: string,

@@ -3,6 +3,7 @@ import {RouterModule, Routes} from "@angular/router";
 import {jointGuard} from "./security/joint-guard";
 import {voiceAssistantResolver} from "./voice-assistant/voice-assistant-resolver/voice-assistant.resolver";
 import {chatResolver} from "./voice-assistant/voice-assistant-resolver/chat.resolver";
+import {tolerant} from "./build-assistant/tolerant-resolver";
 import {MovementComponent} from "./movement/movement.component";
 import {MovementCoreComponent} from "./movement/movement-core/movement-core.component";
 import {jointResolver} from "./movement/joint-resolver/joint-resolver";
@@ -178,6 +179,26 @@ export const routes: Routes = [
                         ],
                     },
                 ],
+            },
+        ],
+    },
+    {
+        path: "build-assistant",
+        loadComponent: () =>
+            import("./build-assistant/build-assistant.component").then(
+                (m) => m.BuildAssistantComponent,
+            ),
+        children: [
+            {
+                path: ":personalityUuid/chat/:chatUuid",
+                loadComponent: () =>
+                    import(
+                        "./voice-assistant/voice-assistant-chat/chat-window-deep-chat/chat-window-deep-chat.component"
+                    ).then((m) => m.ChatWindowDeepChatComponent),
+                resolve: {
+                    personality: tolerant(voiceAssistantResolver),
+                    chat: tolerant(chatResolver),
+                },
             },
         ],
     },
