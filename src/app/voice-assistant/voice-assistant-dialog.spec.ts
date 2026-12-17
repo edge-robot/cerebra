@@ -48,6 +48,13 @@ const created = {
 };
 
 describe("Add-personality dialog", () => {
+    /** What the robot stores for the unchanged fill() form. */
+    const storedBruno = {
+        ...created,
+        gender: "Male",
+        messageHistory: 7,
+        reasoningEffort: "none",
+    };
     let fixture: ComponentFixture<VoiceAssistantComponent>;
     let component: VoiceAssistantComponent;
     let service: VoiceAssistantService;
@@ -292,7 +299,7 @@ describe("Add-personality dialog", () => {
         save();
         expect(posts().length).toBe(0);
         listReads()[0].flush({
-            voiceAssistantPersonalities: [...six, created],
+            voiceAssistantPersonalities: [...six, storedBruno],
         });
         render();
 
@@ -339,7 +346,7 @@ describe("Add-personality dialog", () => {
     };
 
     it("closes on the stored entry only when the form is unchanged", () => {
-        const closeSpy = lostThenCheck(() => undefined, [...six, created]);
+        const closeSpy = lostThenCheck(() => undefined, [...six, storedBruno]);
         expect(closeSpy).toHaveBeenCalledWith("saved");
         expect(posts().length).toBe(0);
     });
@@ -374,10 +381,50 @@ describe("Add-personality dialog", () => {
     it("finds the stored attempt regardless of name case on the robot", () => {
         const closeSpy = lostThenCheck(
             () => undefined,
-            [...six, {...created, name: "bruno"}],
+            [...six, {...storedBruno, name: "bruno"}],
         );
         expect(closeSpy).toHaveBeenCalledWith("saved");
         expect(posts().length).toBe(0);
+    });
+
+    const expectUnconfirmed = (closeSpy: jasmine.Spy) => {
+        expect(closeSpy).not.toHaveBeenCalled();
+        expect(posts().length).toBe(0);
+        expect(
+            http.match((r) => r.method === "POST" && r.url === CHAT_URL).length,
+        ).toBe(0);
+        expect(dom<HTMLInputElement>("#name-input")!.value).toBe("Bruno");
+        expect(component.personalityForm.controls["messageHistory"].value).toBe(
+            7,
+        );
+        expect(text("[data-test=LBL_Save_Error]")).toContain(
+            "cannot be confirmed",
+        );
+        expect(component.saving).toBeFalse();
+    };
+
+    it("keeps an unchanged form when the stored Bruno conflicts in a field", () => {
+        const closeSpy = lostThenCheck(
+            () => undefined,
+            [...six, {...storedBruno, messageHistory: 15}],
+        );
+        expectUnconfirmed(closeSpy);
+    });
+
+    it("keeps an unchanged form when two new entries match the name", () => {
+        const closeSpy = lostThenCheck(
+            () => undefined,
+            [...six, storedBruno, {...storedBruno, personalityId: "id-new-2"}],
+        );
+        expectUnconfirmed(closeSpy);
+    });
+
+    it("keeps an unchanged form when the matching record has no ID", () => {
+        const closeSpy = lostThenCheck(
+            () => undefined,
+            [...six, {...storedBruno, personalityId: ""}],
+        );
+        expectUnconfirmed(closeSpy);
     });
 
     it("sends the changed form when the list shows nothing new", () => {

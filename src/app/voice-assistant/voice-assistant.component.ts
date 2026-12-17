@@ -507,19 +507,26 @@ export class VoiceAssistantComponent implements OnInit {
                       const added = list.filter(
                           (p) => !knownIds.has(p.personalityId),
                       );
-                      const stored = added.find((p) =>
+                      const matching = added.filter((p) =>
                           sameName(p.name, dto.name),
                       );
                       const earlier = added.some((p) =>
                           sameName(p.name, previous.attemptName),
                       );
-                      if (stored && attempt === previous.attempt) {
+                      // Proof needs exactly one new match with a valid ID whose
+                      // stored writable fields agree with this unchanged form.
+                      const stored = matching.length === 1 ? matching[0] : null;
+                      if (
+                          stored &&
+                          attempt === previous.attempt &&
+                          this.hasValidId(stored) &&
+                          this.storedMatches(stored, dto)
+                      ) {
                           return of(stored);
                       }
-                      if (stored || earlier) {
-                          // Something new carries this or the earlier name but
-                          // the form no longer matches what was sent: neither
-                          // close nor post, let the user decide.
+                      if (matching.length > 0 || earlier) {
+                          // Conflicting, ambiguous or unproven: neither close
+                          // nor post, let the user decide.
                           ambiguous = true;
                           return EMPTY;
                       }
@@ -540,7 +547,7 @@ export class VoiceAssistantComponent implements OnInit {
                     }
                     // The list now holds the earlier attempt; the form stays.
                     this.unconfirmed = null;
-                    this.saveError = `A personality named "${dto.name.trim()}" or the earlier attempt's name is already in the list, and the form no longer matches what was sent. Nothing was sent again and your entries are kept. Check the list, then change the name or close this dialog.`;
+                    this.saveError = `A personality named "${dto.name.trim()}" or the earlier attempt's name is in the list, but it cannot be confirmed as this save (the form changed, the stored values differ, or several entries match). Nothing was sent again and your entries are kept. Check the list, then change the name or close this dialog.`;
                     this.changeDetector.markForCheck();
                 },
                 next: (created) => {
@@ -564,6 +571,44 @@ export class VoiceAssistantComponent implements OnInit {
                     }
                 },
             });
+    }
+
+    private hasValidId(p: VoiceAssistant): boolean {
+        return typeof p.personalityId === "string" && p.personalityId !== "";
+    }
+
+    /**
+     * True when no persisted writable field of the stored record contradicts
+     * the request. A field the list omits is no contradiction; server
+     * metadata (id, profileProvisioned, needsNewModel) is not compared.
+     */
+    private storedMatches(stored: VoiceAssistant, sent: VoiceAssistant) {
+        const norm = (v: unknown) => (v == null ? "" : v);
+        const fields = [
+            "gender",
+            "description",
+            "pauseThreshold",
+            "assistantModelId",
+            "messageHistory",
+            "providerRef",
+            "channel",
+            "voiceInput",
+            "voiceOutput",
+            "toolCalling",
+            "live",
+            "idleTimeoutSeconds",
+            "reasoningEffort",
+            "useWakeWord",
+            "wakeUpProgram",
+            "goSleepProgram",
+        ] as const;
+        return fields.every((f) => {
+            const have = (stored as unknown as Record<string, unknown>)[f];
+            return (
+                have === undefined ||
+                String(norm(have)) === String(norm(sent[f]))
+            );
+        });
     }
 
     /** Problems after a confirmed create are reported apart from the save. */
