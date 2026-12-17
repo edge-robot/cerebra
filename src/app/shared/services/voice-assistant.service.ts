@@ -311,11 +311,14 @@ export class VoiceAssistantService implements SidebarService {
     private fetchPersonalities(): Observable<VoiceAssistant[]> {
         return this.apiService.get(UrlConstants.PERSONALITY).pipe(
             map((response) => {
-                const rows = response["voiceAssistantPersonalities"] as
-                    | VoiceAssistant[]
-                    | undefined;
-                this.noteInstallerFlag(rows?.[0]);
-                this.setPersonalities(rows ?? []);
+                const rows = response?.["voiceAssistantPersonalities"];
+                // A missing list is not an empty one: reconciliation and the
+                // duplicate check would act on a false picture (ADR D13).
+                if (!Array.isArray(rows)) {
+                    throw new Error("personality list is malformed");
+                }
+                this.noteInstallerFlag(rows[0]);
+                this.setPersonalities(rows as VoiceAssistant[]);
                 return this.personalities;
             }),
         );

@@ -323,4 +323,81 @@ describe("Add-personality dialog", () => {
         expect(posts().length).toBe(0);
         expectKept("could not be checked");
     });
+
+    /** First attempt is lost; the second save reads the list. */
+    const lostThenCheck = (edit: () => void, list: unknown[]) => {
+        fill();
+        save();
+        posts()[0].error(new ProgressEvent("error"));
+        render();
+        edit();
+        const closeSpy = spyOn(component.ngbModalRef!, "close");
+        save();
+        listReads()[0].flush({voiceAssistantPersonalities: list});
+        render();
+        return closeSpy;
+    };
+
+    it("closes on the stored entry only when the form is unchanged", () => {
+        const closeSpy = lostThenCheck(() => undefined, [...six, created]);
+        expect(closeSpy).toHaveBeenCalledWith("saved");
+        expect(posts().length).toBe(0);
+    });
+
+    it("keeps an edited model, closes nothing and posts nothing when the earlier attempt was stored", () => {
+        const closeSpy = lostThenCheck(
+            () => component.personalityForm.patchValue({messageHistory: 9}),
+            [...six, created],
+        );
+        expect(closeSpy).not.toHaveBeenCalled();
+        expect(posts().length).toBe(0);
+        expect(component.personalityForm.controls["messageHistory"].value).toBe(
+            9,
+        );
+        expect(dom<HTMLInputElement>("#name-input")!.value).toBe("Bruno");
+        expect(text("[data-test=LBL_Save_Error]")).toContain(
+            "Nothing was sent again",
+        );
+        expect(component.saving).toBeFalse();
+    });
+
+    it("does not post a case-only rename of a stored attempt", () => {
+        const closeSpy = lostThenCheck(
+            () => typeName("BRUNO"),
+            [...six, created],
+        );
+        expect(closeSpy).not.toHaveBeenCalled();
+        expect(posts().length).toBe(0);
+        expect(dom<HTMLInputElement>("#name-input")!.value).toBe("BRUNO");
+    });
+
+    it("finds the stored attempt regardless of name case on the robot", () => {
+        const closeSpy = lostThenCheck(
+            () => undefined,
+            [...six, {...created, name: "bruno"}],
+        );
+        expect(closeSpy).toHaveBeenCalledWith("saved");
+        expect(posts().length).toBe(0);
+    });
+
+    it("sends the changed form when the list shows nothing new", () => {
+        lostThenCheck(
+            () => component.personalityForm.patchValue({messageHistory: 9}),
+            six,
+        );
+        expect(posts().length).toBe(1);
+    });
+
+    it("rejects a list without personalities and sends nothing", () => {
+        fill();
+        save();
+        posts()[0].error(new ProgressEvent("error"));
+        save();
+        listReads()[0].flush({});
+        render();
+
+        expect(posts().length).toBe(0);
+        expect(service.personalities.length).toBe(6);
+        expectKept("could not be checked");
+    });
 });

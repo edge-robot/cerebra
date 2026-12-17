@@ -10,7 +10,7 @@ import {
 } from "@angular/core";
 import {takeUntilDestroyed} from "@angular/core/rxjs-interop";
 import {SidebarElement} from "../shared/interfaces/sidebar-element.interface";
-import {Observable, defer, finalize, of, switchMap} from "rxjs";
+import {EMPTY, Observable, defer, finalize, of, switchMap} from "rxjs";
 import {ChatService} from "../shared/services/chat.service";
 import {describeRequestError} from "../shared/util/request-error";
 import {VoiceAssistantService} from "../shared/services/voice-assistant.service";
@@ -110,7 +110,12 @@ export class VoiceAssistantComponent implements OnInit {
     saveError: string | null = null;
     createNotices: string[] = [];
     /** Set while an earlier create may or may not have been stored. */
-    private unconfirmed: {knownIds: Set<string>} | null = null;
+    /** Ids known before the unclear attempt and the exact values it sent. */
+    private unconfirmed: {
+        knownIds: Set<string>;
+        attempt: string;
+        attemptName: string;
+    } | null = null;
     thresholdString: string | undefined;
     voiceInputs: VoiceBackendOption[] = [];
     voiceOutputs: VoiceBackendOption[] = [];
@@ -479,13 +484,19 @@ export class VoiceAssistantComponent implements OnInit {
                     (p) => p.personalityId,
                 ),
             );
+        // The values of THIS attempt; a later edit must not pass as stored.
+        const attempt = JSON.stringify({...dto, name: dto.name.trim()});
+        const previous = this.unconfirmed;
+        const sameName = (a: string, b: string) =>
+            a.trim().toLowerCase() === b.trim().toLowerCase();
         this.saving = true;
         this.saveError = null;
         let listChecked = true;
+        let ambiguous = false;
         const create$ = this.voiceAssistantService.createPersonality(dto);
         // After an unclear outcome the list is read first: the earlier request
         // may have been stored, and sending again would add it twice.
-        const request$ = !this.unconfirmed
+        const request$ = !previous
             ? create$
             : defer(() => {
                   listChecked = false;
@@ -493,12 +504,26 @@ export class VoiceAssistantComponent implements OnInit {
               }).pipe(
                   switchMap((list) => {
                       listChecked = true;
-                      const stored = list.find(
-                          (p) =>
-                              p.name === dto.name &&
-                              !knownIds.has(p.personalityId),
+                      const added = list.filter(
+                          (p) => !knownIds.has(p.personalityId),
                       );
-                      return stored ? of(stored) : create$;
+                      const stored = added.find((p) =>
+                          sameName(p.name, dto.name),
+                      );
+                      const earlier = added.some((p) =>
+                          sameName(p.name, previous.attemptName),
+                      );
+                      if (stored && attempt === previous.attempt) {
+                          return of(stored);
+                      }
+                      if (stored || earlier) {
+                          // Something new carries this or the earlier name but
+                          // the form no longer matches what was sent: neither
+                          // close nor post, let the user decide.
+                          ambiguous = true;
+                          return EMPTY;
+                      }
+                      return create$;
                   }),
               );
         request$
@@ -509,6 +534,15 @@ export class VoiceAssistantComponent implements OnInit {
                 }),
             )
             .subscribe({
+                complete: () => {
+                    if (!ambiguous) {
+                        return;
+                    }
+                    // The list now holds the earlier attempt; the form stays.
+                    this.unconfirmed = null;
+                    this.saveError = `A personality named "${dto.name.trim()}" or the earlier attempt's name is already in the list, and the form no longer matches what was sent. Nothing was sent again and your entries are kept. Check the list, then change the name or close this dialog.`;
+                    this.changeDetector.markForCheck();
+                },
                 next: (created) => {
                     this.unconfirmed = null;
                     this.ngbModalRef?.close("saved");
@@ -521,7 +555,7 @@ export class VoiceAssistantComponent implements OnInit {
                         return;
                     }
                     this.unconfirmed = failure.outcomeUnknown
-                        ? {knownIds}
+                        ? {knownIds, attempt, attemptName: dto.name}
                         : null;
                     this.saveError = `Adding the personality failed: ${failure.reason}.`;
                     if (failure.outcomeUnknown) {
