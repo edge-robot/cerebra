@@ -459,7 +459,13 @@ export class VoiceAssistantComponent implements OnInit {
     };
 
     addPersonality() {
-        if (this.saving || !this.personalityForm.valid) {
+        if (this.saving) {
+            return;
+        }
+        // The name rule reads the service list, which a reload replaces
+        // without touching the control; validate against the list as it is now.
+        this.revalidateName();
+        if (!this.personalityForm.valid) {
             return;
         }
         const choice = providerRefFromSelection(
@@ -547,6 +553,8 @@ export class VoiceAssistantComponent implements OnInit {
                     }
                     // The list now holds the earlier attempt; the form stays.
                     this.unconfirmed = null;
+                    // The list changed under the form: show the name error now.
+                    this.revalidateName();
                     this.saveError = `A personality named "${dto.name.trim()}" or the earlier attempt's name is in the list, but it cannot be confirmed as this save (the form changed, the stored values differ, or several entries match). Nothing was sent again and your entries are kept. Check the list, then change the name or close this dialog.`;
                     this.changeDetector.markForCheck();
                 },
@@ -571,6 +579,16 @@ export class VoiceAssistantComponent implements OnInit {
                     }
                 },
             });
+    }
+
+    /** Re-runs the name rules and shows a resulting error at the field. */
+    private revalidateName(): void {
+        const control = this.personalityForm.controls["name-input"];
+        control.updateValueAndValidity({emitEvent: false});
+        if (control.errors) {
+            control.markAsTouched();
+        }
+        this.changeDetector.markForCheck();
     }
 
     private hasValidId(p: VoiceAssistant): boolean {

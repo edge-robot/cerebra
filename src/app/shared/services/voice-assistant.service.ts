@@ -35,6 +35,8 @@ import {
     CatalogueProviderRecord,
     flattenProviderCatalogue,
     providerIdOf,
+    providerRefFromSelection,
+    selectionFromModelRef,
 } from "../types/provider-registry";
 
 /** After this the dialog reports that it got no answer. */
@@ -141,15 +143,23 @@ export class VoiceAssistantService implements SidebarService {
         const newPersonalities: VoiceAssistant[] = [];
 
         personalities.forEach((m) => {
+            // The canonical modelRef wins over the legacy aliases, as in
+            // parseDtoToVoiceAssistant; otherwise rows that differ only in
+            // modelRef would look identical.
+            const canonical = selectionFromModelRef(
+                (m as {modelRef?: string | null}).modelRef,
+            );
+            const choice =
+                canonical == null ? null : providerRefFromSelection(canonical);
             const personality = new VoiceAssistant(
                 m.personalityId,
                 m.name,
                 m.gender,
                 m.pauseThreshold,
                 m.description,
-                m.assistantModelId,
+                choice ? choice.assistantModelId : m.assistantModelId,
                 m.messageHistory,
-                m.providerRef,
+                choice ? choice.providerRef : m.providerRef,
                 m.channel,
                 personalityDialogFromRecord(m),
             );

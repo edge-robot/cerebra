@@ -411,7 +411,62 @@ describe("Add-personality dialog", () => {
         expectUnconfirmed(closeSpy);
     });
 
-    it("keeps an unchanged form when two new entries match the name", () => {
+    it("sends nothing on another Save after a conflict and shows the taken name", () => {
+        const closeSpy = lostThenCheck(
+            () => undefined,
+            [...six, {...storedBruno, messageHistory: 15}],
+        );
+        expectUnconfirmed(closeSpy);
+
+        save();
+
+        expect(posts().length).toBe(0);
+        expect(listReads().length).toBe(0);
+        expect(
+            http.match((r) => r.method === "POST" && r.url === CHAT_URL).length,
+        ).toBe(0);
+        expect(closeSpy).not.toHaveBeenCalled();
+        expect(text("[data-test=LBL_Name_Error]")).toContain("already exists");
+        expect(dom<HTMLInputElement>("#name-input")!.value).toBe("Bruno");
+        expect(component.personalityForm.controls["messageHistory"].value).toBe(
+            7,
+        );
+    });
+
+    it("still saves an unused name after a conflict", () => {
+        lostThenCheck(
+            () => undefined,
+            [...six, {...storedBruno, messageHistory: 15}],
+        );
+        typeName("Bruno II");
+        save();
+        expect(posts().length).toBe(1);
+    });
+
+    it("keeps an unchanged form when the stored model differs only in modelRef", () => {
+        const closeSpy = lostThenCheck(
+            () => undefined,
+            [
+                ...six,
+                {...storedBruno, providerRef: "default", modelRef: "model:5"},
+            ],
+        );
+        expectUnconfirmed(closeSpy);
+    });
+
+    it("confirms the stored entry when its modelRef matches the form", () => {
+        const closeSpy = lostThenCheck(
+            () => undefined,
+            [
+                ...six,
+                {...storedBruno, providerRef: "default", modelRef: "default"},
+            ],
+        );
+        expect(closeSpy).toHaveBeenCalledWith("saved");
+        expect(posts().length).toBe(0);
+    });
+
+    it("keeps an unchanged form when the stored Bruno conflicts in a field", () => {
         const closeSpy = lostThenCheck(
             () => undefined,
             [...six, storedBruno, {...storedBruno, personalityId: "id-new-2"}],
