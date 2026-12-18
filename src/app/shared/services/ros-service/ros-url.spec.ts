@@ -18,6 +18,13 @@ class FakeWebSocket {
     close(): void {}
 }
 
+/** roslib loads its transport lazily; give it time, then assert. */
+async function settle(): Promise<void> {
+    for (let i = 0; i < 20; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+}
+
 const loc = (protocol: string, host: string): RosLocation => ({
     protocol,
     host,
@@ -130,8 +137,7 @@ describe("createBobRos (actual socket creation)", () => {
 
     it("opens exactly one socket on the same-origin path", async () => {
         createBobRos(loc("https:", "pib:8443"));
-        await Promise.resolve();
-        await Promise.resolve();
+        await settle();
         expect(FakeWebSocket.instances).toEqual(["wss://pib:8443/bob/ros"]);
     });
 
@@ -144,8 +150,7 @@ describe("createBobRos (actual socket creation)", () => {
         ]) {
             createBobRos(l);
         }
-        await Promise.resolve();
-        await Promise.resolve();
+        await settle();
         expect(FakeWebSocket.instances).toEqual([]);
     });
 });
