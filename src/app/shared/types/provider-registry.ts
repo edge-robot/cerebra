@@ -47,6 +47,17 @@ export const CHAT_TRANSPORT_UNAVAILABLE =
 export const DEEP_CHAT_SMARTCONNECT_PLACEHOLDER =
     "Connect SmartConnect or store a provider key in System > Keys to start a dialog.";
 
+/** Composer placeholder of a chat that may accept a line. */
+export const DEEP_CHAT_READY_PLACEHOLDER = "Enter a message";
+
+/**
+ * The sentence the build assistant already shows as `LBL_Bob_Unavailable`
+ * (ADR D26). A Bob chat without server-verified readiness repeats exactly this
+ * text in the composer instead of a key-store refusal Bob cannot act on.
+ */
+export const BOB_UNAVAILABLE_TEXT =
+    "Bob is not available, so there is no chat right now.";
+
 export interface ProviderSetupBanner {
     reason: "missing-key" | "retired";
     title: string;
@@ -170,6 +181,14 @@ export interface DeepChatComposerInput {
     liveSessionActive?: boolean;
     /** ROS bridge connected; live session state is not trusted when false. */
     backendConnected?: boolean;
+    /**
+     * ADR D26, `bob-demo` build only: this chat's personality is the Bob ID
+     * reported by `GET /api/build-assistant/state`. False for Eva, every other
+     * personality and every ordinary build, which keep the key-store gate.
+     */
+    bobChat?: boolean;
+    /** Server-verified Bob readiness: `bobId` present and no Bob error. */
+    bobReady?: boolean;
 }
 
 export interface DeepChatComposerState {
@@ -186,6 +205,22 @@ export interface DeepChatComposerState {
 export function resolveDeepChatComposer(
     input: DeepChatComposerInput,
 ): DeepChatComposerState {
+    // ADR D26: Bob is local and keyless, so its own chat in the bob-demo build
+    // reads server-verified Bob readiness. The key-store session gate, the
+    // unlocked flag and the stored provider key are all about credentials Bob
+    // never uses, so they are deliberately not consulted here. Every other
+    // caller falls through to the unchanged gate below.
+    if (input.bobChat === true) {
+        const ready = input.bobReady === true;
+        return {
+            inputEnabled: ready,
+            placeholder: ready
+                ? DEEP_CHAT_READY_PLACEHOLDER
+                : BOB_UNAVAILABLE_TEXT,
+            turnRefusal: ready ? null : BOB_UNAVAILABLE_TEXT,
+            characterLimit: CHAT_MESSAGE_MAX_LENGTH,
+        };
+    }
     const sessionGate =
         input.smartConnectActive || input.keyStorageEncryptionOff;
     const turnRefusal = input.chatsAvailable
@@ -200,7 +235,7 @@ export function resolveDeepChatComposer(
     let inputEnabled =
         input.chatsAvailable && sessionGate && turnRefusal == null;
 
-    let placeholder = "Enter a message";
+    let placeholder = DEEP_CHAT_READY_PLACEHOLDER;
     if (!input.chatsAvailable) {
         placeholder = DEEP_CHAT_KEY_STORE_LOCKED_PLACEHOLDER;
     } else if (!sessionGate) {

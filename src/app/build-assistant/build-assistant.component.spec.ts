@@ -21,6 +21,7 @@ import {RouterTestingHarness} from "@angular/router/testing";
 import {Subject} from "rxjs";
 import {routes} from "../app-routing.module";
 import {RosService} from "../shared/services/ros-service/ros.service";
+import {BOB_UNAVAILABLE_TEXT} from "../shared/types/provider-registry";
 import {
     BuildAssistantComponent,
     CHAT_REFRESH_DELAY_MS,
@@ -408,6 +409,11 @@ describe("Build Assistant", () => {
 
         expect(whole()).toContain("No local model.");
         expect(dom("LBL_Bob_Unavailable")).not.toBeNull();
+        // D26: Bob's composer repeats this sentence, so the two must stay the
+        // same text. The constant is what the chat window shows.
+        expect(dom("LBL_Bob_Unavailable")?.textContent?.trim()).toBe(
+            BOB_UNAVAILABLE_TEXT,
+        );
         expect(whole()).not.toContain("bob chat");
         expect(dom("SEC_Build_Next")).not.toBeNull();
     }));
