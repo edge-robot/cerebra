@@ -82,6 +82,10 @@
 								{
 									"replace": "src/app/shared/services/ros-service/ros-transport-mode.ts",
 									"with": "src/app/shared/services/ros-service/ros-transport-mode.bob-demo.ts"
+								},
+								{
+									"replace": "src/app/voice-assistant/voice-assistant-chat/chat-window-deep-chat/deep-chat-font.ts",
+									"with": "src/app/voice-assistant/voice-assistant-chat/chat-window-deep-chat/deep-chat-font.bob-demo.ts"
 								}
 							]
 						},

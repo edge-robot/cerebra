@@ -8,6 +8,8 @@ import {
     OnInit,
     ViewChild,
 } from "@angular/core";
+import {DEEP_CHAT_FONT_FAMILY} from "./deep-chat-font";
+import {DeepChatFontDirective} from "./deep-chat-font.directive";
 import {HttpErrorResponse} from "@angular/common/http";
 import {ActivatedRoute, Params, Router} from "@angular/router";
 import {Subscription, switchMap} from "rxjs";
@@ -54,6 +56,7 @@ import "deep-chat";
     templateUrl: "./chat-window-deep-chat.component.html",
     styleUrls: ["./chat-window-deep-chat.component.scss"],
     changeDetection: ChangeDetectionStrategy.Eager,
+    imports: [DeepChatFontDirective],
     schemas: [CUSTOM_ELEMENTS_SCHEMA],
 })
 export class ChatWindowDeepChatComponent
@@ -1016,6 +1019,10 @@ export class ChatWindowDeepChatComponent
             height: "100%",
             width: "100%",
             fontSize: "16px",
+            // Only set in the bob-demo build: see deep-chat-font.ts.
+            ...(DEEP_CHAT_FONT_FAMILY
+                ? {fontFamily: DEEP_CHAT_FONT_FAMILY}
+                : {}),
         };
 
         el.messageStyles = {
