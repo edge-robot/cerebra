@@ -10,6 +10,9 @@ import {
     credentialState,
     credentialNotice,
     resolveDeepChatComposer,
+    BOB_UNAVAILABLE_TEXT,
+    DEEP_CHAT_READY_PLACEHOLDER,
+    DEEP_CHAT_KEY_STORE_LOCKED_PLACEHOLDER,
     parseVoiceAssistantStatus,
     resolveVoiceAssistantChip,
     VOICE_ASSISTANT_CHIP_LABEL,
@@ -1011,5 +1014,92 @@ describe("chatTransportUnavailableText", () => {
                 new Error("Service /send_chat_message does not exist"),
             ),
         ).toBe(CHAT_TRANSPORT_UNAVAILABLE);
+    });
+});
+
+/**
+ * ADR D26: in the `bob-demo` build Bob's own chat reads server-verified Bob
+ * readiness. The degraded key store below is the installed one (research-004):
+ * locked, no stored provider key and no SmartConnect session.
+ */
+describe("resolveDeepChatComposer: Bob gate (D26)", () => {
+    const keyless = row(9, false, false, "local-bob", null);
+
+    function degradedStore(
+        overrides: Partial<Parameters<typeof resolveDeepChatComposer>[0]>,
+    ) {
+        return resolveDeepChatComposer({
+            // Every credential input below says "no chat": locked store, no
+            // SmartConnect, encryption on, no provider key, failed probe.
+            smartConnectActive: false,
+            keyStorageEncryptionOff: false,
+            chatsAvailable: false,
+            providerRef: String(keyless.id),
+            models: [keyless],
+            cloudTokenStored: false,
+            needsNewModel: false,
+            tokenProbe: "unavailable",
+            ...overrides,
+        });
+    }
+
+    it("accepts text for a ready Bob chat while the key store is locked", () => {
+        const state = degradedStore({bobChat: true, bobReady: true});
+        expect(state.inputEnabled).toBeTrue();
+        expect(state.turnRefusal).toBeNull();
+        expect(state.placeholder).toBe(DEEP_CHAT_READY_PLACEHOLDER);
+        expect(state.characterLimit).toBe(CHAT_MESSAGE_MAX_LENGTH);
+    });
+
+    it("ignores the SmartConnect session gate for a ready Bob chat", () => {
+        // Encryption on and no token is exactly the installed state; Bob has no
+        // key store session to open, so this must not reach the gate.
+        const state = degradedStore({
+            bobChat: true,
+            bobReady: true,
+            chatsAvailable: true,
+            smartConnectActive: false,
+        });
+        expect(state.inputEnabled).toBeTrue();
+        expect(state.placeholder).not.toBe(DEEP_CHAT_SMARTCONNECT_PLACEHOLDER);
+    });
+
+    it("disables input and names Bob when Bob is not ready", () => {
+        const state = degradedStore({bobChat: true, bobReady: false});
+        expect(state.inputEnabled).toBeFalse();
+        expect(state.placeholder).toBe(BOB_UNAVAILABLE_TEXT);
+        expect(state.turnRefusal).toBe(BOB_UNAVAILABLE_TEXT);
+    });
+
+    it("disables a Bob chat whose readiness is unknown, even with keys", () => {
+        const state = degradedStore({
+            bobChat: true,
+            chatsAvailable: true,
+            smartConnectActive: true,
+            cloudTokenStored: true,
+            tokenProbe: "available",
+        });
+        expect(state.inputEnabled).toBeFalse();
+        expect(state.placeholder).toBe(BOB_UNAVAILABLE_TEXT);
+    });
+
+    it("keeps the key-store refusal for Eva and other personalities", () => {
+        // Same degraded store, same ready Bob on the robot: a chat that is not
+        // Bob's never sees the Bob branch.
+        for (const bobReady of [true, false]) {
+            const state = degradedStore({bobChat: false, bobReady});
+            expect(state.inputEnabled).toBeFalse();
+            expect(state.placeholder).toBe(
+                DEEP_CHAT_KEY_STORE_LOCKED_PLACEHOLDER,
+            );
+            expect(state.placeholder).not.toBe(BOB_UNAVAILABLE_TEXT);
+        }
+    });
+
+    it("is inactive when the build does not set the flag at all", () => {
+        // An ordinary build passes neither field; the gate stays as before.
+        const state = degradedStore({});
+        expect(state.inputEnabled).toBeFalse();
+        expect(state.placeholder).toBe(DEEP_CHAT_KEY_STORE_LOCKED_PLACEHOLDER);
     });
 });

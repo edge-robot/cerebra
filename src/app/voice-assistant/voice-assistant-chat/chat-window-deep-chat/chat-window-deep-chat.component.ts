@@ -4,6 +4,7 @@ import {
     Component,
     CUSTOM_ELEMENTS_SCHEMA,
     ElementRef,
+    inject,
     OnDestroy,
     OnInit,
     ViewChild,
@@ -32,11 +33,14 @@ import {
     ProviderSelectionRow,
     TokenProbeState,
     DeepChatComposerState,
+    BOB_UNAVAILABLE_TEXT,
     chatMessageLengthRefusal,
     chatTransportUnavailableText,
     effectiveCloudTokenStored,
     resolveDeepChatComposer,
 } from "src/app/shared/types/provider-registry";
+import {BOB_COMPOSER_GATE_ENABLED} from "src/app/shared/types/bob-composer-gate";
+import {BuildAssistantService} from "src/app/build-assistant/build-assistant.service";
 import {degradedChatReply} from "src/app/system/keys/key-store-session";
 import {KeyStoreService} from "src/app/system/keys/key-store.service";
 import {KeyStoreSessionService} from "src/app/system/keys/key-store-session.service";
@@ -130,6 +134,19 @@ export class ChatWindowDeepChatComponent
     private rosConnectionSubscription?: Subscription;
     private voiceState: VoiceAssistantState = {turnedOn: false, chatId: ""};
     private backendConnected = false;
+    private bobStateSubscription?: Subscription;
+    /**
+     * ADR D26, `bob-demo` build only. `bobReady` is the server fact from
+     * `GET /api/build-assistant/state` (`bobId` present, no Bob error), never a
+     * route label. `bobPersonalityId` keeps the last reported Bob ID so a chat
+     * stays recognisable as Bob's after readiness is lost and the composer can
+     * name Bob instead of the key store.
+     */
+    private bobReady = false;
+    private bobPersonalityId: string | null = null;
+    /** False in every ordinary build; then nothing below reads Bob state. */
+    private readonly bobComposerGate = inject(BOB_COMPOSER_GATE_ENABLED);
+    private readonly buildAssistant = inject(BuildAssistantService);
     /** Undefined until the first key-store read; then unknown on failure. */
     private readonly sendChatMessageSubscriptions = new Subscription();
     private previousRouteChatId: string | undefined;
@@ -179,6 +196,7 @@ export class ChatWindowDeepChatComponent
                 this.backendConnected = connected;
                 this.refreshComposer();
             });
+        this.readBobReadiness();
         this.routeParamsSubscription = this.route.params.subscribe(
             (params: Params) => {
                 this.chatMessagesSubscription?.unsubscribe();
@@ -195,6 +213,9 @@ export class ChatWindowDeepChatComponent
                 this.pendingSignals = undefined;
                 this.awaitingTypedUserEcho = false;
                 this.submitClickMs = undefined;
+                // Readiness is re-read per navigation, so an opened chat never
+                // inherits the readiness of the chat left behind (D26).
+                this.readBobReadiness();
                 if (!chatId) {
                     this.chat = undefined;
                     const personalityId = this.personalityIdFromRoute();
@@ -255,6 +276,7 @@ export class ChatWindowDeepChatComponent
         this.voiceStateSubscription?.unsubscribe();
         this.turnTraceSubscription?.unsubscribe();
         this.rosConnectionSubscription?.unsubscribe();
+        this.bobStateSubscription?.unsubscribe();
         this.sendChatMessageSubscriptions.unsubscribe();
         if (this.imageRefreshTimer !== undefined) {
             clearTimeout(this.imageRefreshTimer);
@@ -266,19 +288,30 @@ export class ChatWindowDeepChatComponent
         el.connect = {
             handler: (body: any, signals: any) => {
                 const text = extractText(body);
-                if (!this.keyStoreSession.chatsAvailable) {
-                    signals.onResponse({
-                        role: "ai",
-                        text: degradedChatReply(this.personalityName),
-                    });
-                    return;
-                }
-                if (!this.composerState.inputEnabled) {
-                    const refusal = this.composerTurnRefusal();
-                    signals.onResponse({
-                        text: refusal ?? this.composerState.placeholder,
-                    });
-                    return;
+                if (this.bobComposerChat()) {
+                    // ADR D26: Bob's own turn answers to Bob readiness, read
+                    // again here so a chat that lost readiness after the
+                    // composer was enabled dispatches nothing. The degraded
+                    // key-store reply does not apply: Bob needs no key.
+                    if (!this.bobReady) {
+                        signals.onResponse({text: BOB_UNAVAILABLE_TEXT});
+                        return;
+                    }
+                } else {
+                    if (!this.keyStoreSession.chatsAvailable) {
+                        signals.onResponse({
+                            role: "ai",
+                            text: degradedChatReply(this.personalityName),
+                        });
+                        return;
+                    }
+                    if (!this.composerState.inputEnabled) {
+                        const refusal = this.composerTurnRefusal();
+                        signals.onResponse({
+                            text: refusal ?? this.composerState.placeholder,
+                        });
+                        return;
+                    }
                 }
                 const lengthRefusal = chatMessageLengthRefusal(text);
                 if (lengthRefusal != null) {
@@ -776,6 +809,46 @@ export class ChatWindowDeepChatComponent
         this.refreshComposer(el);
     }
 
+    /**
+     * ADR D26: reads Bob readiness from the robot in the `bob-demo` build.
+     * A failed read is not readiness, and an ordinary build never calls the
+     * endpoint at all, so its chats keep exactly the previous key-store gate.
+     */
+    private readBobReadiness(el?: any): void {
+        if (!this.bobComposerGate) {
+            return;
+        }
+        this.bobStateSubscription?.unsubscribe();
+        this.bobStateSubscription = this.buildAssistant.state().subscribe({
+            next: (state) => {
+                if (state.bobId != null) {
+                    this.bobPersonalityId = state.bobId;
+                }
+                this.bobReady =
+                    state.bobId != null &&
+                    !state.errors.some((error) => error.component === "bob");
+                this.refreshComposer(el);
+            },
+            error: () => {
+                this.bobReady = false;
+                this.refreshComposer(el);
+            },
+        });
+    }
+
+    /**
+     * True only for the chat of the personality the robot reports as Bob, and
+     * only in the `bob-demo` build. Output decides which gate applies (D26).
+     */
+    private bobComposerChat(): boolean {
+        if (!this.bobComposerGate || this.bobPersonalityId == null) {
+            return false;
+        }
+        const personalityId =
+            this.chat?.personalityId ?? this.personalityIdFromRoute();
+        return personalityId === this.bobPersonalityId;
+    }
+
     private refreshComposer(el?: any): void {
         const target = el ?? this.deepChatRef?.nativeElement;
         const liveModels =
@@ -802,6 +875,8 @@ export class ChatWindowDeepChatComponent
             liveSessionActive:
                 this.liveSessionActiveForView(liveVoicePersonality),
             backendConnected: this.backendConnected,
+            bobChat: this.bobComposerChat(),
+            bobReady: this.bobReady,
         });
         if (target != null) {
             this.applyTextInput(target);

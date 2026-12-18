@@ -86,6 +86,10 @@
 								{
 									"replace": "src/app/voice-assistant/voice-assistant-chat/chat-window-deep-chat/deep-chat-font.ts",
 									"with": "src/app/voice-assistant/voice-assistant-chat/chat-window-deep-chat/deep-chat-font.bob-demo.ts"
+								},
+								{
+									"replace": "src/app/shared/types/bob-composer-gate.ts",
+									"with": "src/app/shared/types/bob-composer-gate.bob-demo.ts"
 								}
 							]
 						},
