@@ -64,6 +64,27 @@
 							],
 							"outputHashing": "all"
 						},
+						"bob-demo": {
+							"budgets": [
+								{
+									"type": "initial",
+									"maximumWarning": "3mb",
+									"maximumError": "5mb"
+								},
+								{
+									"type": "anyComponentStyle",
+									"maximumWarning": "2kb",
+									"maximumError": "8kb"
+								}
+							],
+							"outputHashing": "all",
+							"fileReplacements": [
+								{
+									"replace": "src/app/shared/services/ros-service/ros-transport-mode.ts",
+									"with": "src/app/shared/services/ros-service/ros-transport-mode.bob-demo.ts"
+								}
+							]
+						},
 						"development": {
 							"buildOptimizer": false,
 							"optimization": false,

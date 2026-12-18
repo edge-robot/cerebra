@@ -1,4 +1,11 @@
 import * as Blockly from "blockly";
+import {ROS_TRANSPORT_MODE} from "src/app/shared/services/ros-service/ros-transport-mode";
+import {
+    RosLocation,
+    RosTransportMode,
+    RosUrlError,
+    resolveRosUrl,
+} from "src/app/shared/services/ros-service/ros-url";
 
 type ModelOption = [string, string];
 
@@ -20,7 +27,8 @@ export function resetModelOptionsForTests(): void {
 }
 
 export function rosbridgeUrl(
-    location?: Pick<Location, "protocol" | "hostname">,
+    location?: RosLocation,
+    mode: RosTransportMode = ROS_TRANSPORT_MODE,
 ): string | null {
     if (
         typeof window === "undefined" ||
@@ -29,15 +37,26 @@ export function rosbridgeUrl(
         return null;
     }
 
+    const currentLocation = location ?? window.location;
+    if (mode === "bob") {
+        // D21: no runtime override and no legacy port. Null skips the refresh.
+        try {
+            return resolveRosUrl(currentLocation, mode);
+        } catch (error) {
+            if (error instanceof RosUrlError) {
+                return null;
+            }
+            throw error;
+        }
+    }
+
     const configured = (window as typeof window & {PIB_ROSBRIDGE_URL?: string})
         .PIB_ROSBRIDGE_URL;
     if (configured) {
         return configured;
     }
 
-    const currentLocation = location ?? window.location;
-    const protocol = currentLocation.protocol === "https:" ? "wss:" : "ws:";
-    return `${protocol}//${currentLocation.hostname}:9090`;
+    return resolveRosUrl(currentLocation, mode, "auto");
 }
 
 export function refreshModelOptions(): void {
