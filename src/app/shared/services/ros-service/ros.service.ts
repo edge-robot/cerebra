@@ -71,6 +71,8 @@ import {
     SetVoiceAssistantStateResponse,
 } from "../../ros-types/srv/set-voice-assistant-state";
 import {attachRosConnectionHandlers} from "./ros-connection.helper";
+import {ROS_TRANSPORT_MODE} from "./ros-transport-mode";
+import {RosLocation, RosUrlError, resolveRosUrl} from "./ros-url";
 import {
     refreshDetectionTopics,
     startDetectionTopicDiscovery,
@@ -119,6 +121,23 @@ import {
     setVoiceAssistantStateOnHost,
 } from "./ros-service-api.helper";
 import {RosServiceHost} from "./ros-service-host.type";
+
+/**
+ * Creates the Bob-mode client (ADR D21): page authority only. An unusable
+ * origin leaves the client unconnected (roslib opens no socket without a url)
+ * and never falls back to host port 9090.
+ */
+export function createBobRos(location: RosLocation): ROSLIB.Ros {
+    try {
+        return new ROSLIB.Ros({url: resolveRosUrl(location, "bob")});
+    } catch (error) {
+        if (!(error instanceof RosUrlError)) {
+            throw error;
+        }
+        console.error(error.message);
+        return new ROSLIB.Ros({});
+    }
+}
 
 @Injectable({
     providedIn: "root",
@@ -276,6 +295,9 @@ export class RosService implements IRosService {
     }
 
     private setUpRos() {
+        if (ROS_TRANSPORT_MODE === "bob") {
+            return createBobRos(window.location);
+        }
         let rosUrl: string;
         if (isDevMode()) {
             rosUrl = config.ip;

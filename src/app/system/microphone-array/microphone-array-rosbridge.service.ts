@@ -8,7 +8,13 @@ import {
     throwError,
     timeout,
 } from "rxjs";
-import {UrlConstants} from "src/app/shared/services/url.constants";
+import {ROS_TRANSPORT_MODE} from "src/app/shared/services/ros-service/ros-transport-mode";
+import {
+    RosLocation,
+    RosTransportMode,
+    RosUrlError,
+    resolveRosUrl,
+} from "src/app/shared/services/ros-service/ros-url";
 
 export type RosbridgeConnectionState =
     | "disconnected"
@@ -55,6 +61,14 @@ export class MicrophoneArrayRosbridgeService {
         undefined,
     );
     readonly doaAngle$ = new BehaviorSubject<number | undefined>(undefined);
+
+    /** Build-time transport mode; a field so specs can exercise Bob mode. */
+    protected transportMode: RosTransportMode = ROS_TRANSPORT_MODE;
+
+    /** Page location; a method so specs can supply other origins. */
+    protected pageLocation(): RosLocation {
+        return window.location;
+    }
 
     private socket: WebSocket | null = null;
     private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -177,8 +191,19 @@ export class MicrophoneArrayRosbridgeService {
 
     private openSocket(): void {
         this.connectionState$.next("connecting");
-        const hostname = window.location.hostname;
-        const url = `ws://${hostname}:${UrlConstants.ROSBRIDGE_WEBSOCKET_PORT}`;
+        let url: string;
+        try {
+            url = resolveRosUrl(this.pageLocation(), this.transportMode);
+        } catch (error) {
+            if (!(error instanceof RosUrlError)) {
+                throw error;
+            }
+            // The origin cannot change while the page is open, so retrying
+            // would only repeat the refusal. No socket, no legacy fallback.
+            this.shouldReconnect = false;
+            this.markUnreachable();
+            return;
+        }
         const socket = new WebSocket(url);
         this.socket = socket;
 

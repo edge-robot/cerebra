@@ -124,6 +124,30 @@ describe("model blocks", () => {
         ).toBe("wss://configured.example/ros");
     });
 
+    it("uses the same-origin path in Bob mode and ignores the override", () => {
+        (window as WindowWithRosbridgeUrl).PIB_ROSBRIDGE_URL =
+            "ws://legacy.example:9090";
+        expect(
+            rosbridgeUrl(
+                {protocol: "https:", hostname: "pib", host: "pib:8443"},
+                "bob",
+            ),
+        ).toBe("wss://pib:8443/bob/ros");
+    });
+
+    it("returns null in Bob mode for unusable origins", () => {
+        for (const host of ["", "pib:9090", "u@pib"]) {
+            expect(
+                rosbridgeUrl({protocol: "http:", hostname: "pib", host}, "bob"),
+            )
+                .withContext(host)
+                .toBeNull();
+        }
+        expect(
+            rosbridgeUrl({protocol: "file:", hostname: "", host: "x"}, "bob"),
+        ).toBeNull();
+    });
+
     it("returns null and does not refresh without WebSocket support", () => {
         window.WebSocket = undefined as unknown as typeof WebSocket;
 

@@ -850,4 +850,69 @@ describe("MicrophoneArrayRosbridgeService", () => {
             expect(FakeWebSocket.instances.length).toBe(0);
         });
     });
+
+    describe("Bob same-origin transport (D21)", () => {
+        function useBob(protocol: string, host: string): void {
+            const bob = service as unknown as {
+                transportMode: string;
+                pageLocation: () => unknown;
+            };
+            bob.transportMode = "bob";
+            bob.pageLocation = () => ({
+                protocol,
+                host,
+                hostname: host.replace(/:\d+$/, ""),
+            });
+        }
+
+        it("connects to the page authority path and reuses it on reconnect", () => {
+            useBob("https:", "pib:8443");
+            service.connect();
+            expect(FakeWebSocket.instances.map((s) => s.url)).toEqual([
+                "wss://pib:8443/bob/ros",
+            ]);
+            FakeWebSocket.instances[0].open();
+            FakeWebSocket.instances[0].close();
+            expect(service.connectionState$.value).toBe("unreachable");
+            jasmine.clock().tick(1000);
+            expect(FakeWebSocket.instances.map((s) => s.url)).toEqual([
+                "wss://pib:8443/bob/ros",
+                "wss://pib:8443/bob/ros",
+            ]);
+        });
+
+        it("keeps retrying only the same URL after connection failures", () => {
+            useBob("http:", "[::1]:8080");
+            service.connect();
+            FakeWebSocket.instances[0].fail();
+            jasmine.clock().tick(1000);
+            FakeWebSocket.instances[1].fail();
+            jasmine.clock().tick(2000);
+            expect(new Set(FakeWebSocket.instances.map((s) => s.url))).toEqual(
+                new Set(["ws://[::1]:8080/bob/ros"]),
+            );
+            expect(FakeWebSocket.instances.length).toBe(3);
+        });
+
+        it("opens no socket and does not retry for port 9090 or bad schemes", () => {
+            for (const [protocol, host] of [
+                ["http:", "pib:9090"],
+                ["file:", "pib"],
+                ["http:", ""],
+            ]) {
+                useBob(protocol, host);
+                service.connect();
+                expect(service.connectionState$.value).toBe("unreachable");
+                jasmine.clock().tick(60_000);
+                expect(FakeWebSocket.instances.length).toBe(0);
+            }
+        });
+
+        it("keeps the legacy URL in default mode", () => {
+            service.connect();
+            expect(FakeWebSocket.instances[0].url).toBe(
+                `ws://${window.location.hostname}:9090`,
+            );
+        });
+    });
 });
